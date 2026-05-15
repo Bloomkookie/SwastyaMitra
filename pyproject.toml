@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crowd-risk-intelligence"
+version = "1.0.0"
+description = "Self-supervised crowd density segmentation and predictive risk intelligence system"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+
+[project.scripts]
+crowd-intel = "main:main"
+
+[tool.setuptools.packages.find]
+include = [
+    "configs*", "ingestion*", "preprocessing*", "ssl_module*",
+    "feature_extraction*", "graph_model*", "fusion*",
+    "risk_engine*", "prediction*", "alerts*", "dashboard*",
+    "database*", "monitoring*", "utils*",
+]

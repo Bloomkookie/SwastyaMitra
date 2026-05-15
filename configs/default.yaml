@@ -1,0 +1,225 @@
+# ============================================
+# CROWD RISK INTELLIGENCE SYSTEM - CONFIGURATION
+# ============================================
+
+system:
+  name: "CrowdRiskIntelligence"
+  version: "1.0.0"
+  device: "auto"  # auto | cpu | cuda | mps
+  log_level: "INFO"
+  log_dir: "logs/"
+  mixed_precision: true
+  tensorrt_optimization: true
+
+# --- MODULE 1: Data Acquisition ---
+ingestion:
+  sources:
+    - type: "rtsp"
+      url: "rtsp://camera1.local/stream"
+      fps: 25
+    - type: "file"
+      path: "data/videos/"
+      extensions: [".mp4", ".avi", ".mkv"]
+  kafka:
+    bootstrap_servers: "localhost:9092"
+    topic: "video-frames"
+    batch_size: 10
+  redis:
+    host: "localhost"
+    port: 6379
+    db: 0
+    frame_buffer_size: 100
+
+# --- MODULE 2: Preprocessing ---
+preprocessing:
+  target_size: [640, 640]
+  denoise:
+    method: "gaussian"  # gaussian | bilateral | nlmeans
+    kernel_size: 5
+    sigma: 1.0
+  normalize:
+    method: "clahe"  # clahe | histogram | adaptive
+    clip_limit: 2.0
+    tile_grid_size: [8, 8]
+  background_subtraction:
+    method: "mog2"  # mog2 | knn
+    history: 500
+    threshold: 16
+    detect_shadows: true
+  sampling:
+    strategy: "uniform"  # uniform | keyframe | adaptive
+    rate: 5  # 1 frame every N frames
+
+# --- MODULE 3: Self-Supervised Learning ---
+self_supervised:
+  model: "dinov2"  # dinov2 | simclr | byol | mae
+  backbone: "vit_small"  # vit_small | vit_base | vit_large
+  pretrained: true
+  embedding_dim: 384
+  batch_size: 64
+  learning_rate: 0.0001
+  gradient_accumulation_steps: 4
+  augmentations:
+    - random_crop: { size: 224 }
+    - horizontal_flip: { p: 0.5 }
+    - color_jitter: { brightness: 0.4, contrast: 0.4, saturation: 0.2, hue: 0.1 }
+    - gaussian_blur: { kernel_size: 23, sigma: [0.1, 2.0] }
+    - random_grayscale: { p: 0.2 }
+    - solarize: { threshold: 128, p: 0.2 }
+  faiss:
+    index_type: "IVFFlat"
+    nlist: 100
+    nprobe: 10
+
+# --- MODULE 4: Feature Extraction ---
+feature_extraction:
+  yolo:
+    model: "yolov8m.pt"
+    confidence: 0.25
+    iou_threshold: 0.45
+    classes: [0]  # person class only
+    device: "auto"
+    training:
+      batch_size: 16
+      learning_rate: 0.001
+      augmentations:
+        mosaic: 1.0
+        random_crop: 0.5
+        motion_blur: 0.2
+        brightness: 0.4
+        horizontal_flip: 0.5
+  csrnet:
+    pretrained: true
+    backbone: "vgg16"
+    output_size: [80, 80]
+    sigma: 15.0
+    model_path: "csrnet_weights.pth"
+    training:
+      batch_size: 8
+      learning_rate: 0.00001
+      scheduler: "ReduceLROnPlateau"
+  optical_flow:
+    method: "farneback"  # farneback | raft
+    params:
+      pyr_scale: 0.5
+      levels: 3
+      winsize: 15
+      iterations: 3
+      poly_n: 5
+      poly_sigma: 1.2
+
+# --- MODULE 5: Graph Modeling ---
+graph_model:
+  grid_size: [8, 8]  # divide frame into 8x8 regions
+  node_features: 128
+  edge_threshold: 0.1
+  gnn:
+    type: "gat"  # gcn | gat | graphsage
+    hidden_dim: 256
+    num_layers: 3
+    heads: 4
+    dropout: 0.3
+    training:
+      learning_rate: 0.0005
+
+# --- MODULE 6: Feature Fusion ---
+fusion:
+  method: "attention"  # concat | attention | gated
+  attention:
+    num_heads: 8
+    embed_dim: 512
+    dropout: 0.1
+  output_dim: 256
+
+# --- MODULE 7: Risk Engine ---
+risk_engine:
+  weights:
+    alpha: 0.35   # density weight
+    beta: 0.25    # velocity weight
+    gamma: 0.25   # compression weight
+    delta: 0.15   # direction variance weight
+  thresholds:
+    low: 0.3
+    medium: 0.6
+    high: 0.8
+    critical: 0.95
+  heatmap:
+    colormap: "jet"
+    resolution: [640, 640]
+    smoothing_sigma: 5.0
+
+# --- MODULE 8: Prediction ---
+prediction:
+  model: "convlstm"  # convlstm | tft | transformer
+  training:
+    learning_rate: 0.0001
+    batch_size: 8
+  convlstm:
+    input_channels: 1
+    hidden_channels: [64, 64, 64]
+    kernel_size: 3
+    num_layers: 3
+    sequence_length: 15
+    prediction_horizon: 5
+  tft:
+    hidden_size: 128
+    attention_head_size: 4
+    dropout: 0.1
+    max_encoder_length: 30
+    max_prediction_length: 10
+
+# --- MODULE 9: Alerts ---
+alerts:
+  check_interval: 5  # seconds
+  escalation:
+    level_1:
+      threshold: "high"
+      channels: ["dashboard"]
+    level_2:
+      threshold: "critical"
+      channels: ["dashboard", "email", "sms"]
+    level_3:
+      threshold: "critical"
+      duration: 30  # seconds sustained
+      channels: ["dashboard", "email", "sms", "siren"]
+  twilio:
+    account_sid: "${TWILIO_ACCOUNT_SID}"
+    auth_token: "${TWILIO_AUTH_TOKEN}"
+    from_number: "${TWILIO_FROM_NUMBER}"
+    to_numbers: []
+  email:
+    smtp_host: "smtp.gmail.com"
+    smtp_port: 587
+    username: "${EMAIL_USERNAME}"
+    password: "${EMAIL_PASSWORD}"
+    recipients: []
+
+# --- MODULE 10: Dashboard ---
+dashboard:
+  host: "0.0.0.0"
+  port: 8501
+  theme: "dark"
+  refresh_rate: 1  # seconds
+  map:
+    center: [28.6139, 77.2090]  # Delhi
+    zoom: 13
+
+# --- API ---
+api:
+  host: "0.0.0.0"
+  port: 8000
+  cors_origins: ["*"]
+  docs_url: "/docs"
+
+# --- Database ---
+database:
+  postgres:
+    host: "localhost"
+    port: 5432
+    database: "crowd_intelligence"
+    username: "${DB_USERNAME}"
+    password: "${DB_PASSWORD}"
+  redis:
+    host: "localhost"
+    port: 6379
+    db: 1

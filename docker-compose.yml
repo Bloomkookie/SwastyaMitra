@@ -1,0 +1,137 @@
+# ============================================
+# Crowd Risk Intelligence — Docker Compose
+# Full stack: Pipeline + API + Dashboard + Infra
+# ============================================
+
+version: "3.9"
+
+services:
+  # ── Core Pipeline + API ────────────────────────
+  pipeline:
+    build: .
+    container_name: crowd-pipeline
+    ports:
+      - "8000:8000"
+    environment:
+      - CROWD_CONFIG_PATH=/app/configs/default.yaml
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - DB_USERNAME=crowd_admin
+      - DB_PASSWORD=crowd_secret
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./configs:/app/configs
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+        reservations:
+          memory: 4G
+
+  # ── Streamlit Dashboard ────────────────────────
+  dashboard:
+    build: .
+    container_name: crowd-dashboard
+    command: ["streamlit", "run", "dashboard/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    ports:
+      - "8501:8501"
+    environment:
+      - API_URL=http://pipeline:8000
+    depends_on:
+      - pipeline
+    restart: unless-stopped
+
+  # ── Redis (Frame buffer + Pub/Sub) ─────────────
+  redis:
+    image: redis:7-alpine
+    container_name: crowd-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── PostgreSQL (Persistent storage) ────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: crowd-postgres
+    environment:
+      POSTGRES_DB: crowd_intelligence
+      POSTGRES_USER: crowd_admin
+      POSTGRES_PASSWORD: crowd_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crowd_admin -d crowd_intelligence"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Kafka (Message streaming) ──────────────────
+  kafka:
+    image: bitnami/kafka:3.6
+    container_name: crowd-kafka
+    environment:
+      - KAFKA_CFG_NODE_ID=0
+      - KAFKA_CFG_PROCESS_ROLES=controller,broker
+      - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=0@kafka:9093
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+    ports:
+      - "9092:9092"
+    volumes:
+      - kafka_data:/bitnami/kafka
+    restart: unless-stopped
+
+  # ── Prometheus (Metrics) ───────────────────────
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: crowd-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  # ── Grafana (Dashboards) ───────────────────────
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: crowd-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+  pg_data:
+  kafka_data:
+  prometheus_data:
+  grafana_data:
